@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.NoSuchElementException;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.cbor.CBORFactory;
@@ -41,11 +42,15 @@ public abstract class CredentialPublicKey {
         CBORFactory factory = new CBORFactory();
         ObjectMapper objectMapper = new ObjectMapper(factory);
 
-        // mark current position for checking left over and handling extension
-        int leftOver = inputStream.available();
-        inputStream.mark(leftOver);
+        inputStream.mark(inputStream.available());
 
-        JsonNode node = objectMapper.readTree(inputStream);
+        JsonNode node;
+        long publicKeyLength;
+        try (JsonParser parser = factory.createParser(inputStream)) {
+            parser.disable(JsonParser.Feature.AUTO_CLOSE_SOURCE);
+            node = objectMapper.readTree(parser);
+            publicKeyLength = parser.getCurrentLocation().getByteOffset();
+        }
 
         if (node == null) {
             throw new IOException("CredentialPublicKey is missing");
@@ -161,12 +166,11 @@ public abstract class CredentialPublicKey {
             throw new IOException("Not supported algorithm " + algNode.asInt());
         }
 
-        byte[] encoded = credentialPublicKey.encode();
-        // reset position at before reading public key info
+        // The parser may have buffered extension bytes beyond the public key.
         inputStream.reset();
-
-        // skip public key info length
-        inputStream.skip(encoded.length);
+        if (inputStream.skip(publicKeyLength) != publicKeyLength) {
+            throw new IOException("Could not advance past CredentialPublicKey");
+        }
 
         return credentialPublicKey;
     }
